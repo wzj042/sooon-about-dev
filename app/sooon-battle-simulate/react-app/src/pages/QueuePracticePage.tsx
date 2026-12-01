@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useShallow } from 'zustand/react/shallow'
 
 import { APP_ROUTES } from '../app/paths'
@@ -34,6 +34,8 @@ function onlyNumericKeyboard(event: ReactKeyboardEvent<HTMLInputElement>) {
 }
 
 export function QueuePracticePage() {
+  const [searchParams] = useSearchParams()
+  const shouldResumeQueue = searchParams.get('resumeQueue') === '1'
   const gameState = useGameStore(
     useShallow((state) => ({
       playerScore: state.playerScore,
@@ -162,7 +164,6 @@ export function QueuePracticePage() {
     let cancelled = false
 
     const bootstrap = async () => {
-      const shouldResumeQueue = new URLSearchParams(window.location.search).get('resumeQueue') === '1'
       const lastSession = await loadLastPracticeQueueSession()
       let practiceQueue: Awaited<ReturnType<typeof consumePracticeQueue>> = []
       let initialPracticedCount = 0
@@ -202,7 +203,7 @@ export function QueuePracticePage() {
       detachDebugSettle()
       useGameStore.getState().destroy()
     }
-  }, [setPracticeQueue, startNewGame])
+  }, [setPracticeQueue, shouldResumeQueue, startNewGame])
 
   useEffect(() => {
     questionShownAtRef.current = null

@@ -64,6 +64,7 @@ async function loadStore() {
 describe('gameStore battle scenarios', () => {
   beforeEach(async () => {
     vi.resetModules()
+    vi.clearAllMocks()
     mockPoolRef.current = []
     mockStatsRef.current = {}
     const useGameStore = await loadStore()
@@ -79,6 +80,8 @@ describe('gameStore battle scenarios', () => {
     expect(useGameStore.getState().currentQuestion).toBe('q-1')
     expect(useGameStore.getState().practiceQueueCursor).toBe(0)
     expect(useGameStore.getState().totalRounds).toBe(1)
+    expect(useGameStore.getState().animations.rankText).toMatchObject({ text: '第 1 / 6 题' })
+    expect(useGameStore.getState().currentMaxTime).toBe(150)
 
     useGameStore.getState().activateQuestion()
     useGameStore.getState().selectAnswer(0)
@@ -89,6 +92,7 @@ describe('gameStore battle scenarios', () => {
     await useGameStore.getState().nextRound()
     expect(useGameStore.getState().currentQuestion).toBe('q-2')
     expect(useGameStore.getState().practiceQueueCursor).toBe(1)
+    expect(useGameStore.getState().animations.rankText).toMatchObject({ text: '第 2 / 6 题' })
 
     await useGameStore.getState().previousPracticeQueueQuestion()
     expect(useGameStore.getState().currentQuestion).toBe('q-1')
@@ -313,5 +317,64 @@ describe('gameStore battle scenarios', () => {
     expect(useGameStore.getState().totalRounds).toBe(1)
     expect(useGameStore.getState().currentMaxTime).toBe(300)
     expect(useGameStore.getState().timeLeft).toBe(300)
+  })
+
+  it('records a wrong queue answer immediately, excluding review time and duplicate clicks', async () => {
+    vi.useFakeTimers()
+    const useGameStore = await loadStore()
+    const { recordQuestionAttempt } = await import('../services/questionStats')
+    try {
+      useGameStore.getState().setPracticeQueue([createQuestion('first'), createQuestion('second')])
+      useGameStore.getState().updatePracticeQueueFlowSettings({ manualNextOnWrong: true })
+      await useGameStore.getState().startNewGame()
+      await vi.advanceTimersByTimeAsync(500)
+      useGameStore.getState().activateQuestion()
+      await vi.advanceTimersByTimeAsync(2345)
+      useGameStore.getState().selectAnswer(1)
+
+      expect(recordQuestionAttempt).toHaveBeenCalledExactlyOnceWith({
+        question: 'q-first', answered: true, correct: false, responseMs: 2345,
+      })
+      expect(useGameStore.getState().practiceQueuePracticed).toBe(1)
+      expect(useGameStore.getState().gamePhase).toBe('question')
+      await vi.advanceTimersByTimeAsync(6000)
+      useGameStore.getState().selectAnswer(0)
+      useGameStore.getState().continuePracticeQueueAfterReview()
+      expect(recordQuestionAttempt).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(140)
+      useGameStore.getState().activateQuestion()
+      await vi.advanceTimersByTimeAsync(1000)
+      useGameStore.getState().selectAnswer(0)
+      expect(recordQuestionAttempt).toHaveBeenCalledTimes(2)
+      expect(recordQuestionAttempt).toHaveBeenLastCalledWith({
+        question: 'q-second', answered: true, correct: true, responseMs: 1000,
+      })
+    } finally {
+      useGameStore.getState().destroy()
+      vi.useRealTimers()
+    }
+  })
+
+  it('records actual final-round response time without doubling it or waiting for the opponent', async () => {
+    vi.useFakeTimers()
+    const useGameStore = await loadStore()
+    const { recordQuestionAttempt } = await import('../services/questionStats')
+    try {
+      mockPoolRef.current = [createQuestion('final')]
+      await useGameStore.getState().startNewGame()
+      await vi.advanceTimersByTimeAsync(1000)
+      useGameStore.getState().activateQuestion()
+      await vi.advanceTimersByTimeAsync(800)
+      useGameStore.getState().selectAnswer(0)
+      expect(recordQuestionAttempt).toHaveBeenCalledExactlyOnceWith({
+        question: 'q-final', answered: true, correct: true, responseMs: 800,
+      })
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(recordQuestionAttempt).toHaveBeenCalledTimes(1)
+    } finally {
+      useGameStore.getState().destroy()
+      vi.useRealTimers()
+    }
   })
 })

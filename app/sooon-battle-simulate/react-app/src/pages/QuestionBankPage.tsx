@@ -1463,7 +1463,6 @@ export function QuestionBankPage() {
     : 'min-w-0 max-w-full rounded-[22px] border border-[#d8e5df] bg-[#f7fbf9] px-3 py-2'
   const tableSectionSpacingClass = filtersCollapsed ? 'mt-2.5 sm:mt-3' : 'mt-3 sm:mt-4'
 
-  const onlineValid = manifestInfo ? manifestInfo.total - manifestInfo.dropped : null
   const needsStatusDetail = syncing || loading || (manifestInfo ? localCacheTotal < manifestInfo.total : false)
   const statusSynced = !loading && !syncing && manifestInfo && localCacheTotal >= manifestInfo.total
 
@@ -1512,9 +1511,9 @@ export function QuestionBankPage() {
                   <span>
                     📡 线上{' '}
                     <span className="font-semibold text-[#183a31]">{manifestInfo.total.toLocaleString()}</span> 题
-                    {!filtersCollapsed && manifestInfo.dropped > 0 && onlineValid ? (
+                    {!filtersCollapsed && manifestInfo.dropped > 0 ? (
                       <span className="ml-1 text-[#7a958b]">
-                        (有效 {onlineValid.toLocaleString()} · 已删除 {manifestInfo.dropped.toLocaleString()})
+                        (整理题库时排除 {manifestInfo.dropped.toLocaleString()} 条)
                       </span>
                     ) : null}
                   </span>
@@ -1577,9 +1576,6 @@ export function QuestionBankPage() {
               >
                 <span className="text-[#0f7b66]">📊</span>
                 <span>{manifestInfo.total.toLocaleString()} 题</span>
-                {onlineValid ? (
-                  <span className="text-[#8aa098]">有效 {onlineValid.toLocaleString()}</span>
-                ) : null}
                 <span className="text-[#0f7b66]">✅</span>
               </button>
             </div>

@@ -67,6 +67,10 @@ export interface QuestionBankCacheState {
   questionCount: number
 }
 
+interface QuestionBankCacheStateWithHashes extends QuestionBankCacheState {
+  syncedPageHashes: Record<string, string>
+}
+
 export interface QuestionBankCacheSyncState {
   shouldSync: boolean
   reason: 'up_to_date' | 'cache_empty' | 'cache_incomplete' | 'manifest_changed' | 'manifest_unavailable'
@@ -457,7 +461,7 @@ async function readCacheSnapshotSafe(): Promise<QuestionBankCacheSnapshot> {
   }
 }
 
-async function readQuestionCacheStateFromDb(): Promise<QuestionBankCacheState> {
+async function readQuestionCacheStateFromDb(): Promise<QuestionBankCacheStateWithHashes> {
   const db = await openQuestionBankDb()
   const transaction = db.transaction([QUESTION_STORE_NAME, META_STORE_NAME], 'readonly')
 
@@ -474,15 +478,17 @@ async function readQuestionCacheStateFromDb(): Promise<QuestionBankCacheState> {
   return {
     manifestSignature,
     syncedPageCount: Object.keys(syncedPageHashes).length,
+    syncedPageHashes,
     questionCount: typeof questionCount === 'number' ? questionCount : 0,
   }
 }
 
-async function readQuestionCacheStateSafe(): Promise<QuestionBankCacheState> {
+async function readQuestionCacheStateSafe(): Promise<QuestionBankCacheStateWithHashes> {
   if (!isIndexedDbAvailable()) {
     return {
       manifestSignature: null,
       syncedPageCount: 0,
+      syncedPageHashes: {},
       questionCount: 0,
     }
   }
@@ -493,6 +499,7 @@ async function readQuestionCacheStateSafe(): Promise<QuestionBankCacheState> {
     return {
       manifestSignature: null,
       syncedPageCount: 0,
+      syncedPageHashes: {},
       questionCount: 0,
     }
   }
@@ -585,9 +592,9 @@ async function writeCacheMeta(manifestSignature: string, syncedPageHashes: Recor
 
 async function hydrateCacheMetaFromManifest(
   manifest: ParsedManifest,
-  cacheState: QuestionBankCacheState,
+  cacheState: QuestionBankCacheStateWithHashes,
   localManifestSignature: string | null,
-): Promise<QuestionBankCacheState> {
+): Promise<QuestionBankCacheStateWithHashes> {
   if (!isIndexedDbAvailable()) return cacheState
 
   const signatureCompatible =
@@ -599,7 +606,9 @@ async function hydrateCacheMetaFromManifest(
     cacheState.syncedPageCount < manifest.pages.length ||
     localManifestSignature === null
 
-  if (!signatureCompatible || !cacheLooksComplete || !metadataIncomplete) {
+  // Row counts cannot prove that a previously cached page has the current content.
+  const pageHashesComplete = selectPagesToSync(manifest.pages, cacheState.syncedPageHashes).length === 0
+  if (!signatureCompatible || !cacheLooksComplete || !metadataIncomplete || !pageHashesComplete) {
     return cacheState
   }
 
@@ -610,6 +619,7 @@ async function hydrateCacheMetaFromManifest(
     return {
       manifestSignature: manifest.signature,
       syncedPageCount: manifest.pages.length,
+      syncedPageHashes: cacheState.syncedPageHashes,
       questionCount: cacheState.questionCount,
     }
   } catch {
@@ -934,7 +944,10 @@ export async function inspectQuestionBankCacheSync(signal?: AbortSignal): Promis
       }
     }
 
-    if (cacheState.manifestSignature === manifest.signature && cacheState.syncedPageCount >= manifest.pages.length) {
+    if (
+      cacheState.manifestSignature === manifest.signature &&
+      selectPagesToSync(manifest.pages, cacheState.syncedPageHashes).length === 0
+    ) {
       return {
         shouldSync: false,
         reason: 'up_to_date',

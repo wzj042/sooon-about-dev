@@ -16,6 +16,12 @@ function isFakeBlob(value: unknown): value is FakeBlob {
   return value instanceof FakeBlob
 }
 
+function importFile(items: unknown[]): File {
+  return {
+    text: async () => JSON.stringify({ version: 1, app: 'sooon-battle-simulate', items }),
+  } as File
+}
+
 describe('userDataTransfer', () => {
   beforeEach(() => {
     localStorage.clear()
@@ -80,5 +86,89 @@ describe('userDataTransfer', () => {
     expect(localStorage.getItem('sooon-question-stats')).toBe('{"new":1}')
     expect(localStorage.getItem('questionSelectionStrategy')).toBe('all_questions')
     expect(localStorage.getItem('lastLoadedData')).toBe('stale')
+  })
+
+  it.each([
+    [null],
+    [{ key: 'sooon-question-stats', value: 42 }],
+    [{ key: '', value: 'invalid' }],
+    [{ key: 'sooon-question-stats', value: 'first' }, { key: 'sooon-question-stats', value: 'second' }],
+  ])('rejects malformed items without changing existing data: %j', async (...items) => {
+    localStorage.setItem('sooon-question-stats', 'original')
+
+    const result = await importUserData(importFile(items))
+
+    expect(result).toEqual({ ok: false, message: '文件格式不正确' })
+    expect(localStorage.getItem('sooon-question-stats')).toBe('original')
+  })
+
+  it('replaces omitted app keys on a successful import, keeping unrelated data', async () => {
+    localStorage.setItem('sooon-question-stats', 'old')
+    localStorage.setItem('aiAccuracy', '80')
+    localStorage.setItem('unrelated', 'keep')
+
+    const result = await importUserData(importFile([{ key: 'sooon-question-stats', value: 'new' }]))
+
+    expect(result.ok).toBe(true)
+    expect(localStorage.getItem('sooon-question-stats')).toBe('new')
+    expect(localStorage.getItem('aiAccuracy')).toBeNull()
+    expect(localStorage.getItem('unrelated')).toBe('keep')
+  })
+
+  it('restores overwritten and deleted values and removes new keys when a later write exceeds quota', async () => {
+    localStorage.setItem('sooon-question-stats', 'original')
+    localStorage.setItem('aiAccuracy', '80')
+    localStorage.setItem('unrelated', 'keep')
+    const setItem = Storage.prototype.setItem
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (value === 'too large') throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      return setItem.call(this, key, value)
+    })
+
+    const result = await importUserData(importFile([
+      { key: 'sooon-question-stats', value: 'replacement' },
+      { key: 'sooon-new', value: 'new' },
+      { key: 'sooon-failing', value: 'too large' },
+    ]))
+
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain('已保留原有数据')
+    expect(localStorage.getItem('sooon-question-stats')).toBe('original')
+    expect(localStorage.getItem('aiAccuracy')).toBe('80')
+    expect(localStorage.getItem('sooon-new')).toBeNull()
+    expect(localStorage.getItem('sooon-failing')).toBeNull()
+    expect(localStorage.getItem('unrelated')).toBe('keep')
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('reports failed rollback, including when recovery download fails: %s', async (downloadFails) => {
+    localStorage.setItem('sooon-question-stats', 'original')
+    localStorage.setItem('aiAccuracy', '80')
+    const setItem = Storage.prototype.setItem
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (value === 'too large' || value === 'original') throw new DOMException('Storage unavailable', 'QuotaExceededError')
+      return setItem.call(this, key, value)
+    })
+    if (downloadFails) vi.mocked(URL.createObjectURL).mockImplementation(() => { throw new Error('Download unavailable') })
+
+    const result = await importUserData(importFile([
+      { key: 'sooon-question-stats', value: 'replacement' },
+      { key: 'sooon-failing', value: 'too large' },
+    ]))
+
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain('未能完整恢复')
+    expect(localStorage.getItem('aiAccuracy')).toBe('80')
+    if (downloadFails) {
+      expect(result.message).toContain('恢复备份也无法下载')
+      return
+    }
+    expect(result.message).toContain('已尝试下载')
+    const [blob] = vi.mocked(URL.createObjectURL).mock.calls.at(-1) ?? []
+    if (!isFakeBlob(blob)) throw new Error('Expected recovery backup')
+    expect(JSON.parse(blob.parts.join('')).items).toEqual([
+      { key: 'aiAccuracy', value: '80' },
+      { key: 'sooon-question-stats', value: 'original' },
+    ])
   })
 })

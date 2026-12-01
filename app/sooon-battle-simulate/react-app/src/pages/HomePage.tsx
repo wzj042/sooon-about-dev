@@ -18,6 +18,7 @@ import {
 } from '../services/questionStats'
 import { exportUserData, importUserData } from '../services/userDataTransfer'
 import { toPublicUrl } from '../utils/publicAsset'
+import { toDateKeyLocal } from '../utils/localDate'
 
 const homeCopy = {
   title: '素问模拟抢答',
@@ -40,13 +41,6 @@ const WEEKDAY_LABELS = ['周日', '', '周二', '', '周四', '', '周六']
 const HEAT_COLORS = ['#dcece6', '#bbe0d4', '#8ccab8', '#51ad95', '#0f7b66']
 const CELL_SIZE = 12
 const CELL_GAP = 4
-
-function toDateKeyLocal(date: Date): string {
-  const y = date.getFullYear()
-  const m = `${date.getMonth() + 1}`.padStart(2, '0')
-  const d = `${date.getDate()}`.padStart(2, '0')
-  return `${y}-${m}-${d}`
-}
 
 function withZeroTime(date: Date): Date {
   const next = new Date(date)
@@ -76,8 +70,9 @@ function buildLegacyDailyStatsFallback(): DailyQuestionStatsMap {
   for (const entry of Object.values(questionMap)) {
     if (entry.answeredCount <= 0) continue
     if (!entry.lastAnsweredAt) continue
-    const dateKey = entry.lastAnsweredAt.slice(0, 10)
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) continue
+    const answeredAt = new Date(entry.lastAnsweredAt)
+    if (!Number.isFinite(answeredAt.getTime())) continue
+    const dateKey = toDateKeyLocal(answeredAt)
     fallback[dateKey] = Math.max(0, Math.floor((fallback[dateKey] ?? 0) + entry.answeredCount))
   }
 

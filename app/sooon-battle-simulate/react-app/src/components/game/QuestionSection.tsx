@@ -176,7 +176,6 @@ export function QuestionSection({
 }: QuestionSectionProps) {
   const showOpponentResult = shouldShowOpponentResult(practiceMode, gamePhase, playerSelection, opponentSelection)
   const [optionsVisible, setOptionsVisible] = useState(true)
-  const [roundContentVisible, setRoundContentVisible] = useState(true)
   const [questionShownNotified, setQuestionShownNotified] = useState(false)
   const questionShownNotifiedRef = useRef(false)
   const activationTimerRef = useRef<number | null>(null)
@@ -194,7 +193,6 @@ export function QuestionSection({
   useEffect(() => {
     if (gamePhase === 'question' || gamePhase === 'waiting') {
       setOptionsVisible(true)
-      setRoundContentVisible(true)
     }
   }, [gamePhase, question, options])
 
@@ -238,13 +236,8 @@ export function QuestionSection({
   }, [gamePhase, questionShownNotified, scheduleQuestionShown])
 
   useEffect(() => {
-    if (optionsExitAnimationTimestamp === null) return
-    if (practiceMode) {
-      // In practice mode, let title and options leave together to avoid title-only drop.
-      setRoundContentVisible(false)
-      setOptionsVisible(false)
-      return
-    }
+    // Keep the reviewed answer visible throughout the configured practice delay.
+    if (optionsExitAnimationTimestamp === null || practiceMode) return
     setOptionsVisible(false)
   }, [optionsExitAnimationTimestamp, practiceMode])
 
@@ -258,7 +251,6 @@ export function QuestionSection({
 
       <div className="question-content">
         <AnimatePresence mode={practiceMode ? 'sync' : 'wait'}>
-          {roundContentVisible ? (
             <motion.div
               key={question ?? 'question-loading'}
               animate="animate"
@@ -270,11 +262,10 @@ export function QuestionSection({
             >
               {renderedQuestionText}
             </motion.div>
-          ) : null}
         </AnimatePresence>
 
         <AnimatePresence mode="wait">
-          {roundContentVisible && optionsVisible ? (
+          {optionsVisible ? (
             <motion.div
               key={question ?? 'question-loading'}
               animate="animate"

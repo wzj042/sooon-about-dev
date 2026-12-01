@@ -7,9 +7,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('./questionBank', () => ({
   loadCachedQuestionBank: vi.fn(),
   loadQuestionBank: vi.fn(),
+  triggerBackgroundCacheSync: vi.fn(),
 }))
 
-import { loadCachedQuestionBank, loadQuestionBank } from './questionBank'
+import { loadCachedQuestionBank, loadQuestionBank, triggerBackgroundCacheSync } from './questionBank'
 import {
   advanceLastPracticeQueueProgress,
   clearPracticeQueueSession,
@@ -39,8 +40,32 @@ describe('practiceQueue storage', () => {
     localStorage.clear()
     sessionStorage.clear()
     await clearPendingQueue()
+    vi.clearAllMocks()
     vi.mocked(loadCachedQuestionBank).mockResolvedValue([])
     vi.mocked(loadQuestionBank).mockResolvedValue([])
+    vi.mocked(triggerBackgroundCacheSync).mockResolvedValue(undefined)
+  })
+
+  it('completes a partially cached queue before resolving its question references', async () => {
+    const questions = [buildQuestion(0), buildQuestion(1)]
+    let cachedQuestions = questions.slice(0, 1)
+    vi.mocked(loadCachedQuestionBank).mockImplementation(async () => cachedQuestions)
+    vi.mocked(loadQuestionBank).mockImplementation(async () => cachedQuestions)
+    vi.mocked(triggerBackgroundCacheSync).mockImplementation(async () => { cachedQuestions = questions })
+
+    await savePracticeQueue(questions)
+    expect(await consumePracticeQueue()).toEqual(questions)
+    expect(triggerBackgroundCacheSync).toHaveBeenCalledOnce()
+  })
+
+  it('keeps available questions when missing queue questions cannot be downloaded', async () => {
+    const questions = [buildQuestion(0), buildQuestion(1)]
+    vi.mocked(loadCachedQuestionBank).mockResolvedValue(questions.slice(0, 1))
+    vi.mocked(loadQuestionBank).mockResolvedValue(questions.slice(0, 1))
+    vi.mocked(triggerBackgroundCacheSync).mockRejectedValue(new Error('offline'))
+
+    await savePracticeQueue(questions)
+    expect(await consumePracticeQueue()).toEqual(questions.slice(0, 1))
   })
 
   it('persists refs instead of full questions and preserves large queue sizes', async () => {
@@ -60,6 +85,7 @@ describe('practiceQueue storage', () => {
     expect(savedPayload?.questions).toBeUndefined()
     expect((savedPayload?.refs?.[0] as { question?: string } | undefined)?.question).toBeUndefined()
     expect(consumed).toHaveLength(total)
+    expect(triggerBackgroundCacheSync).not.toHaveBeenCalled()
     expect(fallbackPayload.payload?.refs).toHaveLength(total)
     expect(fallbackPayload.payload?.questions).toBeUndefined()
   })

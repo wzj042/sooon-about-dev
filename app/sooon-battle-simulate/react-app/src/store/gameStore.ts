@@ -101,13 +101,15 @@ export const useGameStore = create<GameStore>((set, get) => {
   let practiceQueueCursor = 0
   let practiceQueueProgress = 0
   let practiceQueuePracticedCount = 0
-  let practiceQueueScoredHashes = new Set<string>()
+  const practiceQueueScoredHashes = new Set<string>()
   let practiceQueueAutoNextDelayMs = DEFAULT_PRACTICE_QUEUE_AUTO_NEXT_DELAY_MS
   let practiceQueueManualNextOnWrong = DEFAULT_PRACTICE_QUEUE_MANUAL_NEXT_ON_WRONG
 
   let timerIntervalId: number | null = null
   let opponentTimeoutId: number | null = null
   let resultTimeoutId: number | null = null
+  let questionStartedAt: number | null = null
+  let attemptRecorded = false
 
   const clearOpponentTimeout = () => {
     timers.clearTrackedTimeout(opponentTimeoutId)
@@ -277,12 +279,38 @@ export const useGameStore = create<GameStore>((set, get) => {
     get().endGame()
   }
 
+  const recordCurrentAttempt = () => {
+    const state = get()
+    if (attemptRecorded || !state.currentQuestion) return
+    attemptRecorded = true
+    recordQuestionAttempt({
+      question: state.currentQuestion,
+      answered: state.playerSelection !== null,
+      correct: state.playerCorrect === true,
+      responseMs: questionStartedAt === null ? 0 : Math.max(0, Date.now() - questionStartedAt),
+    })
+
+    if (state.practiceQueueMode && state.currentQuestion) {
+      const hash = buildQuestionHash(state.currentQuestion)
+      if (hash && !practiceQueueScoredHashes.has(hash)) {
+        practiceQueueScoredHashes.add(hash)
+        practiceQueuePracticedCount = Math.max(practiceQueuePracticedCount, practiceQueueCursor + 1)
+        persistPracticeQueueSession()
+      }
+      set({
+        practiceQueuePracticed: Math.max(practiceQueuePracticedCount, practiceQueueProgress),
+        practiceQueueCurrentScored: getQuestionScored(state.currentQuestion),
+      })
+    }
+  }
+
   const showResultsInternal = (forcePracticeAdvance = false) => {
     const state = get()
     if (state.gamePhase !== 'question') return
 
     stopTimer()
     clearOpponentTimeout()
+    recordCurrentAttempt()
 
     const roundResult: RoundHistory = {
       round: state.currentRound,
@@ -293,27 +321,6 @@ export const useGameStore = create<GameStore>((set, get) => {
       opponentCorrect: state.opponentCorrect,
       playerScore: state.playerScore,
       opponentScore: state.opponentScore,
-    }
-
-    if (state.currentQuestion) {
-      const elapsedTicks = Math.max(0, state.currentMaxTime - state.timeLeft)
-      const responseMs = elapsedTicks * TIMER_TICK_MS
-
-      recordQuestionAttempt({
-        question: state.currentQuestion,
-        answered: state.playerSelection !== null,
-        correct: state.playerCorrect === true,
-        responseMs,
-      })
-    }
-
-    if (state.practiceQueueMode && state.currentQuestion) {
-      const hash = buildQuestionHash(state.currentQuestion)
-      if (hash && !practiceQueueScoredHashes.has(hash)) {
-        practiceQueueScoredHashes.add(hash)
-        practiceQueuePracticedCount = Math.max(practiceQueuePracticedCount, practiceQueueCursor + 1)
-        persistPracticeQueueSession()
-      }
     }
 
     const queuePracticedInSession = state.practiceQueueMode ? Math.max(practiceQueuePracticedCount, practiceQueueProgress) : 0
@@ -464,6 +471,7 @@ export const useGameStore = create<GameStore>((set, get) => {
   const activateQuestionInternal = () => {
     const state = get()
     if (state.gamePhase !== 'waiting') return
+    questionStartedAt = Date.now()
 
     if (state.practiceQueueMode) {
       set({ gamePhase: 'question' })
@@ -505,7 +513,9 @@ export const useGameStore = create<GameStore>((set, get) => {
       return
     }
 
-    const isFinalRound = round === current.totalRounds
+    questionStartedAt = null
+    attemptRecorded = false
+    const isFinalRound = !current.practiceQueueMode && round === current.totalRounds
     const timeForRound = isFinalRound ? current.maxTime * 2 : current.maxTime
     const timeDecrement = isFinalRound ? 2 : 1
     const isCurrentScored = getQuestionScored(questionData.question)
@@ -537,7 +547,9 @@ export const useGameStore = create<GameStore>((set, get) => {
       practiceQueueCurrentScored: current.practiceQueueMode ? isCurrentScored : state.practiceQueueCurrentScored,
     }))
 
-    const roundText = isFinalRound ? '最后一题，双倍得分' : `第 ${round} 题`
+    const roundText = current.practiceQueueMode
+      ? `第 ${practiceQueueCursor + 1} / ${practiceQueueQuestions.length} 题`
+      : isFinalRound ? '最后一题，双倍得分' : `第 ${round} 题`
     showRoundText(roundText)
 
   }
@@ -625,6 +637,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         playerCorrect: isCorrect,
         playerScore: current.playerScore + score,
       }))
+      recordCurrentAttempt()
 
       if (!state.practiceQueueMode) {
         triggerScoreAnimation(score, true)

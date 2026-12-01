@@ -1,6 +1,7 @@
 import type { QuestionSelectionStrategy } from '../domain/types'
 import { buildQuestionHash, isQuestionHash } from './questionIdentity'
 import { getJson, setValue } from './storage'
+import { toDateKeyLocal } from '../utils/localDate'
 
 export interface QuestionStatEntry {
   seenCount: number
@@ -189,7 +190,8 @@ export function recordQuestionAttempt(params: RecordQuestionAttemptParams): void
 
   const correct = params.correct === true
   const responseMs = Number.isFinite(params.responseMs) ? Math.max(0, Math.floor(params.responseMs)) : 0
-  const now = new Date().toISOString()
+  const answeredAt = new Date()
+  const now = answeredAt.toISOString()
 
   map[storageKey] = {
     seenCount: previous.seenCount + 1,
@@ -204,7 +206,7 @@ export function recordQuestionAttempt(params: RecordQuestionAttemptParams): void
   }
 
   const dailyMap = loadDailyQuestionStatsMap()
-  const today = new Date().toISOString().slice(0, 10)
+  const today = toDateKeyLocal(answeredAt)
   dailyMap[today] = Math.max(0, Math.floor((dailyMap[today] ?? 0) + 1))
   saveDailyQuestionStatsMap(dailyMap)
 

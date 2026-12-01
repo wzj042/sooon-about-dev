@@ -97,10 +97,13 @@ function parseImportPayload(raw: unknown): UserDataExportPayload | null {
   if (!Array.isArray(payload.items)) return null
 
   const items: UserDataExportItem[] = []
+  const seenKeys = new Set<string>()
   for (const item of payload.items) {
-    if (!item || typeof item !== 'object') continue
+    if (!item || typeof item !== 'object') return null
     const typed = item as Partial<UserDataExportItem>
-    if (typeof typed.key !== 'string' || typeof typed.value !== 'string') continue
+    if (typeof typed.key !== 'string' || typed.key.length === 0 || typeof typed.value !== 'string') return null
+    if (seenKeys.has(typed.key)) return null
+    seenKeys.add(typed.key)
     if (isReservedKey(typed.key)) continue
     items.push({ key: typed.key, value: typed.value })
   }
@@ -114,23 +117,51 @@ function parseImportPayload(raw: unknown): UserDataExportPayload | null {
 }
 
 function applyImportedItems(items: UserDataExportItem[]): void {
+  const backup = buildExportPayload()
+  const originalValues = new Map(backup.items.map((item) => [item.key, item.value]))
   const importedKeys = new Set(items.map((item) => item.key))
-  const existingKeys: string[] = []
+  const changedKeys = new Set<string>()
 
-  for (let index = 0; index < localStorage.length; index += 1) {
-    const key = localStorage.key(index)
-    if (!key || isReservedKey(key)) continue
-    existingKeys.push(key)
-  }
-
-  for (const key of existingKeys) {
-    if (!importedKeys.has(key)) {
-      localStorage.removeItem(key)
+  try {
+    for (const { key } of backup.items) {
+      if (!importedKeys.has(key)) {
+        localStorage.removeItem(key)
+        changedKeys.add(key)
+      }
     }
-  }
 
-  for (const item of items) {
-    localStorage.setItem(item.key, item.value)
+    for (const item of items) {
+      if (originalValues.get(item.key) === item.value) continue
+      localStorage.setItem(item.key, item.value)
+      changedKeys.add(item.key)
+    }
+  } catch {
+    let restored = true
+    // Release imported values before restoring the snapshot so quota can be reclaimed.
+    for (const key of changedKeys) {
+      try {
+        localStorage.removeItem(key)
+      } catch {
+        restored = false
+      }
+    }
+    for (const key of changedKeys) {
+      const value = originalValues.get(key)
+      if (value === undefined) continue
+      try {
+        localStorage.setItem(key, value)
+      } catch {
+        restored = false
+      }
+    }
+    if (restored) throw new Error('导入失败，已保留原有数据。请检查浏览器存储空间后重试。')
+
+    try {
+      triggerDownload(JSON.stringify(backup), `recovery-${makeExportFileName()}`)
+    } catch {
+      throw new Error('导入失败，原数据未能完整恢复，恢复备份也无法下载。请勿继续修改数据。')
+    }
+    throw new Error('导入失败，原数据未能完整恢复。已尝试下载导入前的恢复备份，请确认保存后再操作。')
   }
 }
 

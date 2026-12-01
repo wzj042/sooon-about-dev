@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { buildQuestionHash, isQuestionHash } from './questionIdentity'
-import { getQuestionStat, isCommonSenseType, isEthicsType, loadQuestionStatsMap, recordQuestionAttempt, setQuestionMastered } from './questionStats'
+import { getQuestionStat, isCommonSenseType, isEthicsType, loadDailyQuestionStatsMap, loadQuestionStatsMap, recordQuestionAttempt, setQuestionMastered } from './questionStats'
 
 const QUESTION_STATS_STORAGE_KEY = 'sooon-question-stats'
 
@@ -30,6 +30,23 @@ describe('questionStats type matching', () => {
 describe('questionStats storage migration', () => {
   beforeEach(() => {
     localStorage.clear()
+  })
+
+  it('groups early morning attempts by the local day, not the UTC day', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T22:30:00Z'))
+    // Simulate the calendar fields of Hong Kong at 06:30 on December 2.
+    vi.spyOn(Date.prototype, 'getFullYear').mockReturnValue(2026)
+    vi.spyOn(Date.prototype, 'getMonth').mockReturnValue(11)
+    vi.spyOn(Date.prototype, 'getDate').mockReturnValue(2)
+    try {
+      recordQuestionAttempt({ question: '凌晨练习', answered: true, correct: true, responseMs: 1200 })
+      expect(loadDailyQuestionStatsMap()).toEqual({ '2026-12-02': 1 })
+      expect(getQuestionStat('凌晨练习', loadQuestionStatsMap())?.lastAnsweredAt).toBe('2026-12-01T22:30:00.000Z')
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
   })
 
   it('migrates legacy full-question keys to hash keys on read', () => {

@@ -1,6 +1,6 @@
 import type { QuestionItem } from '../domain/types'
 import { buildQuestionHash } from './questionIdentity'
-import { loadCachedQuestionBank, loadQuestionBank } from './questionBank'
+import { loadCachedQuestionBank, loadQuestionBank, triggerBackgroundCacheSync } from './questionBank'
 import { getJson, getSessionJson, setValue } from './storage'
 import { clearPendingQueue, loadPendingQueue, savePendingQueue } from './practiceQueueStorage'
 
@@ -286,6 +286,7 @@ async function resolveQuestionRefs(refs: PracticeQueueQuestionRef[]): Promise<Qu
   }
 
   try {
+    await triggerBackgroundCacheSync()
     const remoteQuestions = await loadQuestionBank()
     const mergedQuestions = cachedQuestions.length > 0 ? [...cachedQuestions, ...remoteQuestions] : remoteQuestions
     const resolved = resolveQuestionRefsFromSource(refs, mergedQuestions)
