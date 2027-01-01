@@ -283,7 +283,25 @@
             max-width: calc(800px - 40px);
         }
 
-        .upload-section.dragover {
+        .container:not(.reading) .title { margin-right: 54px; }
+        .container:not(.reading) .toolbar:not(:has(.install-btn.show)) { display: none; }
+        .container:not(.reading) #articleCounter { display: none; }
+        .title, .article-content { overflow-wrap: anywhere; }
+        #uploadSection {
+            margin: clamp(28px, 9vh, 96px) auto;
+            width: calc(100% - 36px); max-width: 560px;
+            padding: clamp(28px, 6vw, 56px) 16px;
+            border-radius: 20px;
+            border-color: #85add2;
+            background: linear-gradient(155deg, #429cf512, transparent), var(--card-bg);
+        }
+        #uploadSection h3 { font-size: 24px; margin: 12px 0 8px; }
+        #uploadSection p { font-size: 14px; color: var(--text-secondary); line-height: 1.7; }
+        #uploadSection #importStatus { font-size: 13px; overflow-wrap: anywhere; }
+        #uploadSection button { background: #176ac0; margin: 24px 0 12px; border-radius: 10px; padding-inline: 36px; }
+        #uploadSection button:hover { background: #105699; }
+        #uploadSection button:disabled { opacity: .65; cursor: wait; }
+        #uploadSection.dragover {
             border-color: var(--accent-color);
             background: var(--button-bg-hover);
             transform: scale(1.02);
@@ -1143,7 +1161,7 @@
 
     <!-- 功能提示 -->
     <div class="feature-tip" id="featureTip">
-        💡 安装到设备后，应用将自动加载上次选择的JSON文件
+        💡 安装到设备后，应用将自动加载上次缓存的周期包
     </div>
 
     <div class="container">
@@ -1177,12 +1195,14 @@
 
         <!-- 文件上传区域 -->
         <div class="upload-section" id="uploadSection">
-            <h3>上传JSON文件</h3>
-            <p>请选择或拖拽JSON文件到此处</p>
-            <input type="file" id="fileInput" class="file-input" accept=".json" />
+            <img src="icon.svg" width="56" height="56" alt="">
+            <h3>打开周期包</h3>
+            <p>拖入 ZIP 或 JSON 文件，压缩包无需解压</p>
+            <input type="file" id="fileInput" class="file-input" accept=".json,.zip" />
             <button class="upload-btn" onclick="document.getElementById('fileInput').click()">
-                选择文件
+                选择周期包
             </button>
+            <p id="importStatus" role="status">仅在本机读取，文件不会上传</p>
         </div>
 
         <!-- 内容区域 -->
@@ -1202,7 +1222,7 @@
             </div>
             <div class="toolbar-right">
                 <button class="appearance-btn" onclick="showAppearanceModal()">外观</button>
-                <button class="reimport-btn" onclick="reimportArticles()">重新导入文章</button>
+                <button class="reimport-btn" onclick="reimportArticles()">换包</button>
                 
                 <button  class="install-btn" id="installBtn" onclick="showInstallPrompt()"  style="display: none;">安装到设备</button>
             </div>
@@ -1279,6 +1299,8 @@
     </div>
 
 
+    <script src="fflate-0.8.2.js"></script>
+    <script src="pack.js"></script>
     <script>
         // DEBUG 标志 - 设置为 false 可隐藏所有调试日志
         let DEBUG = true;
@@ -1338,62 +1360,8 @@
             return isPWA;
         }
 
-        // 检查是否应该注册Service Worker（只在PWA模式下）
-        function shouldRegisterServiceWorker() {
-            // 只有在PWA模式下才注册Service Worker
-            return checkPWA();
-        }
-
-        // 注册Service Worker（仅在PWA模式下）
-        if ('serviceWorker' in navigator && shouldRegisterServiceWorker()) {
-            window.addEventListener('load', () => {
-                debugLog('PWA模式：注册Service Worker');
-                // 强制更新Service Worker
-                navigator.serviceWorker.getRegistrations().then((registrations) => {
-                    // 取消注册所有旧的Service Worker
-                    registrations.forEach((registration) => {
-                        debugLog('取消注册旧Service Worker:', registration.scope);
-                        registration.unregister();
-                    });
-                }).then(() => {
-                    // 注册新的Service Worker
-                    return navigator.serviceWorker.register('/sw.js');
-                }).then((registration) => {
-                    debugLog('SW registered: ', registration);
-                    
-                    // 强制激活新版本
-                    if (registration.waiting) {
-                        debugLog('强制激活等待中的Service Worker');
-                        registration.waiting.postMessage({type: 'SKIP_WAITING'});
-                        window.location.reload();
-                    }
-                    
-                    // 监听Service Worker更新
-                    registration.addEventListener('updatefound', () => {
-                        const newWorker = registration.installing;
-                        newWorker.addEventListener('statechange', () => {
-                            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                                debugLog('新的Service Worker已安装，正在强制更新...');
-                                // 立即激活新的Service Worker
-                                newWorker.postMessage({type: 'SKIP_WAITING'});
-                                // 重新加载页面
-                                window.location.reload();
-                            }
-                        });
-                    });
-                    
-                    // 检查当前Service Worker版本
-                    navigator.serviceWorker.addEventListener('controllerchange', () => {
-                        debugLog('Service Worker控制器已更改，重新加载页面');
-                        window.location.reload();
-                    });
-                    
-                }).catch((registrationError) => {
-                    debugError('SW registration failed: ', registrationError);
-                });
-            });
-        } else if ('serviceWorker' in navigator) {
-            debugLog('网页模式：不注册Service Worker');
+        if (checkPWA() && location.protocol !== 'file:' && 'serviceWorker' in navigator) {
+            navigator.serviceWorker.register('./sw.js').catch(error => debugError('离线缓存不可用', error));
         }
 
         // PWA 安装相关
@@ -1405,6 +1373,7 @@
             const installBtn = document.getElementById('installBtn');
             if (installBtn && !isPWA) {
                 debugLog('网页模式：显示安装按钮');
+                installBtn.classList.add('show');
                 installBtn.style.display = 'inline-block';
             }
         });
@@ -1418,6 +1387,7 @@
                         // 隐藏安装按钮
                         const installBtn = document.getElementById('installBtn');
                         if (installBtn) {
+                            installBtn.classList.remove('show');
                             installBtn.style.display = 'none';
                         }
                     }
@@ -1431,51 +1401,37 @@
 
 
         // 自动加载上次的数据
-        function autoLoadLastData() {
-            const autoLoadStatus = document.getElementById('autoLoadStatus');
-            if (autoLoadStatus) {
-                autoLoadStatus.classList.add('show');
-            }
+        let busy = false;
+        let progressKey;
 
-            // 检查是否有保存的JSON数据
-            const savedData = localStorage.getItem('lastLoadedData');
-            const savedFileName = localStorage.getItem('lastLoadedFileName');
-            
-            if (savedData && savedFileName) {
-                try {
-                    const data = JSON.parse(savedData);
-                    currentData = data;
-                    currentIndex = 0;
-                    
-                    // 加载保存的索引
-                    const savedIndex = localStorage.getItem('currentArticleIndex');
-                    if (savedIndex !== null) {
-                        const index = parseInt(savedIndex);
-                        if (index >= 0 && index < data.length) {
-                            currentIndex = index;
-                        }
-                    }
-                    
-                    // 显示自动加载状态
-                    setTimeout(() => {
-                        displayContent();
-                        if (autoLoadStatus) {
-                            autoLoadStatus.classList.remove('show');
-                        }
-                        // 显示成功消息
-                        showAutoLoadSuccess(savedFileName);
-                    }, 1000);
-                    
-                } catch (error) {
-                    debugError('自动加载数据失败:', error);
-                    if (autoLoadStatus) {
-                        autoLoadStatus.classList.remove('show');
-                    }
+        function openArticles(data, name, legacy = false) {
+            progressKey = 'periodPack:index:' + JSON.stringify([name, data.length, data[0].id]);
+            const index = Number(preferences.getItem(progressKey) ??
+                (legacy ? preferences.getItem('currentArticleIndex') : null));
+            currentIndex = Number.isInteger(index) && index >= 0 && index < data.length ? index : 0;
+            currentData = data;
+            displayContent();
+            window.scrollTo(0, 0);
+        }
+
+        async function autoLoadLastData() {
+            if (busy || currentData) return;
+            busy = true;
+            const status = document.getElementById('autoLoadStatus');
+            status.classList.add('show');
+            try {
+                const pack = await packCache('get');
+                const text = pack?.text ?? preferences.getItem('lastLoadedData');
+                if (text) {
+                    const name = pack?.name ?? preferences.getItem('lastLoadedFileName');
+                    openArticles(parseArticles(text), name, !pack);
+                    showAutoLoadSuccess(name);
                 }
-            } else {
-                if (autoLoadStatus) {
-                    autoLoadStatus.classList.remove('show');
-                }
+            } catch {
+                showTemporaryMessage('无法恢复上次的周期包，请重新选择文件。', false);
+            } finally {
+                busy = false;
+                if (!currentData) status.classList.remove('show');
             }
         }
 
@@ -1537,47 +1493,35 @@
 
         function handleFileUpload(event) {
             const file = event.target.files[0];
-            if (file) {
-                handleFile(file);
-            }
+            event.target.value = '';
+            if (file) handleFile(file);
         }
 
-        function handleFile(file) {
-            if (file.type !== 'application/json' && !file.name.endsWith('.json')) {
-                alert('请选择JSON文件');
-                return;
-            }
-
-            const reader = new FileReader();
-            reader.onload = function(e) {
+        async function handleFile(file) {
+            if (busy) return;
+            busy = true;
+            const button = uploadSection.querySelector('button');
+            const status = document.getElementById('importStatus');
+            button.disabled = true;
+            status.textContent = '正在读取 ' + file.name + '…';
+            try {
+                const text = await readPack(file);
+                openArticles(parseArticles(text), file.name);
+                status.textContent = '';
                 try {
-                    const data = JSON.parse(e.target.result);
-                    currentData = data;
-                    currentIndex = 0;
-                    
-                    // 保存数据到localStorage用于PWA自动加载
-                    localStorage.setItem('lastLoadedData', e.target.result);
-                    localStorage.setItem('lastLoadedFileName', file.name);
-                    
-                    // 加载保存的索引
-                    const savedIndex = localStorage.getItem('currentArticleIndex');
-                    if (savedIndex !== null) {
-                        const index = parseInt(savedIndex);
-                        if (index >= 0 && index < data.length) {
-                            currentIndex = index;
-                        } else {
-                            currentIndex = 0;
-                        }
-                    } else {
-                        currentIndex = 0;
-                    }
-                    
-                    displayContent();
-                } catch (error) {
-                    alert('JSON文件格式错误: ' + error.message);
+                    await packCache('put', { name: file.name, text });
+                    preferences.removeItem('lastLoadedData');
+                    preferences.removeItem('lastLoadedFileName');
+                } catch {
+                    showTemporaryMessage('已打开，本次未能缓存。下次请重新选择文件。', false);
                 }
-            };
-            reader.readAsText(file, 'UTF-8');
+            } catch (error) {
+                status.textContent = error.message;
+                if (currentData) showTemporaryMessage(error.message, false);
+            } finally {
+                busy = false;
+                button.disabled = false;
+            }
         }
 
         function displayContent() {
@@ -1592,11 +1536,11 @@
             const contentElement = document.getElementById('articleContent');
             contentElement.innerHTML = formatContent(content);
             
-            // 更新文章计数器
+            document.querySelector('.container').classList.add('reading');
             updateArticleCounter();
             
             // 保存当前索引到localStorage
-            localStorage.setItem('currentArticleIndex', currentIndex.toString());
+            preferences.setItem(progressKey, String(currentIndex));
             
             // 显示内容区域，隐藏上传区域
             document.getElementById('uploadSection').style.display = 'none';
@@ -1620,12 +1564,16 @@
             }
         }
 
+        function escapeHtml(text) {
+            return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+        }
+
         function formatContent(text) {
             // 将文本按段落分割，简单格式化
             const paragraphs = text.split('\n\n');
             return paragraphs.map(paragraph => {
                 if (paragraph.trim()) {
-                    return `<p>${paragraph}</p>`;
+                    return `<p>${escapeHtml(paragraph)}</p>`;
                 }
                 return '';
             }).join('');
@@ -1723,15 +1671,15 @@
                 return;
             }
             
-            const preview = getArticlePreview(article.content);
+            const preview = escapeHtml(getArticlePreview(article.content));
             
             const html = `
                 <div class="search-results-header">
                     <span class="match-count">文章预览 - 索引 ${index + 1}</span>
                 </div>
                 <div class="article-preview-item" onclick="jumpToArticle(${index})">
-                    <div class="search-result-title">#${article.title || '未知'}#</div>
-                    <div class="search-result-question">${article.question || '无问题'}</div>
+                    <div class="search-result-title">#${escapeHtml(article.title || '未知')}#</div>
+                    <div class="search-result-question">${escapeHtml(article.question || '无问题')}</div>
                     <div class="search-result-preview">${preview}</div>
                     <div class="search-result-index">索引: ${index + 1} | 点击跳转到此文章</div>
                 </div>
@@ -1819,8 +1767,8 @@
                     
                     return `
                         <div class="search-result-item" onclick="jumpToArticle(${result.index})">
-                            <div class="search-result-title">#${result.item.title || '未知'}#</div>
-                            <div class="search-result-question">${result.item.question || '无问题'}</div>
+                            <div class="search-result-title">#${escapeHtml(result.item.title || '未知')}#</div>
+                            <div class="search-result-question">${escapeHtml(result.item.question || '无问题')}</div>
                             <div class="search-result-preview">${preview}</div>
                             <div class="search-result-index">索引: ${result.index + 1} | 匹配: ${result.matchedFields.join(', ')}</div>
                         </div>
@@ -1831,38 +1779,9 @@
             resultsContainer.innerHTML = html;
         }
 
-        function getHighlightedPreview(content, query) {
-            if (!content || !query) {
-                return content ? content.substring(0, 100).replace(/\n/g, ' ') + '...' : '';
-            }
-            
-            const searchTerm = query.toLowerCase();
-            const contentLower = content.toLowerCase();
-            const matchIndex = contentLower.indexOf(searchTerm);
-            
-            if (matchIndex === -1) {
-                return content.substring(0, 100).replace(/\n/g, ' ') + '...';
-            }
-            
-            // 找到匹配位置，提取前后文
-            const start = Math.max(0, matchIndex - 50);
-            const end = Math.min(content.length, matchIndex + searchTerm.length + 50);
-            let preview = content.substring(start, end);
-            
-            // 高亮匹配的文本
-            const regex = new RegExp(`(${query})`, 'gi');
-            preview = preview.replace(regex, '<mark>$1</mark>');
-            
-            // 添加省略号
-            if (start > 0) preview = '...' + preview;
-            if (end < content.length) preview = preview + '...';
-            
-            return preview;
-        }
-
         function getBetterPreview(content, query) {
             if (!content || !query) {
-                return content ? content.substring(0, 150).replace(/\n/g, ' ') + '...' : '';
+                return escapeHtml(getArticlePreview(content));
             }
             
             const searchTerm = query.toLowerCase();
@@ -1870,7 +1789,7 @@
             const matchIndex = contentLower.indexOf(searchTerm);
             
             if (matchIndex === -1) {
-                return content.substring(0, 150).replace(/\n/g, ' ') + '...';
+                return escapeHtml(getArticlePreview(content));
             }
             
             // 尝试找到句子的开始和结束
@@ -1893,12 +1812,11 @@
                 end = Math.min(content.length, matchIndex + searchTerm.length + 100);
             }
             
-            let preview = content.substring(start, end);
-            
-            // 高亮匹配的文本
-            const regex = new RegExp(`(${query})`, 'gi');
-            preview = preview.replace(regex, '<mark>$1</mark>');
-            
+            const matchEnd = matchIndex + searchTerm.length;
+            let preview = escapeHtml(content.slice(start, matchIndex)) +
+                '<mark>' + escapeHtml(content.slice(matchIndex, matchEnd)) + '</mark>' +
+                escapeHtml(content.slice(matchEnd, end));
+
             // 添加省略号
             if (start > 0) preview = '...' + preview;
             if (end < content.length) preview = preview + '...';
@@ -2084,7 +2002,7 @@
 
         // 检查是否应该跟随系统主题
         function shouldFollowSystemTheme() {
-            return !localStorage.getItem('themePreference');
+            return !preferences.getItem('themePreference');
         }
 
         function applyTheme(theme) {
@@ -2098,11 +2016,11 @@
         }
 
         function saveThemePreference(theme) {
-            localStorage.setItem('themePreference', theme);
+            preferences.setItem('themePreference', theme);
         }
 
         function loadThemePreference() {
-            const savedTheme = localStorage.getItem('themePreference');
+            const savedTheme = preferences.getItem('themePreference');
             if (savedTheme) {
                 currentTheme = savedTheme;
                 applyTheme(currentTheme);
@@ -2116,7 +2034,7 @@
 
         // 重置主题偏好（允许重新跟随系统主题）
         function resetThemePreference() {
-            localStorage.removeItem('themePreference');
+            preferences.removeItem('themePreference');
             detectSystemTheme();
             updateThemeButtonState();
             showThemeChangeNotification('auto', false, '已重置为跟随系统主题');
@@ -2184,7 +2102,7 @@
                 // 使用现代的事件监听器（推荐方式）
                 const handleSystemThemeChange = (e) => {
                     // 只有在用户没有手动设置主题时才跟随系统
-                    if (!localStorage.getItem('themePreference')) {
+                    if (!preferences.getItem('themePreference')) {
                         const newTheme = e.matches ? 'dark' : 'light';
                         if (currentTheme !== newTheme) {
                             currentTheme = newTheme;
@@ -2286,11 +2204,11 @@
             checkPWA();
             
             // 显示功能提示（仅在首次访问时）
-            const hasSeenTip = localStorage.getItem('hasSeenFeatureTip');
+            const hasSeenTip = preferences.getItem('hasSeenFeatureTip');
             if (!hasSeenTip) {
                 setTimeout(() => {
                     showFeatureTip();
-                    localStorage.setItem('hasSeenFeatureTip', 'true');
+                    preferences.setItem('hasSeenFeatureTip', 'true');
                 }, 2000);
             }
             
@@ -2330,11 +2248,7 @@
         // 页面可见性变化时的处理（仅在PWA模式下）
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden && isPWA) {
-                // 页面重新可见时，检查是否需要自动加载
-                const savedData = localStorage.getItem('lastLoadedData');
-                if (savedData && !currentData) {
-                    autoLoadLastData();
-                }
+                if (!currentData) autoLoadLastData();
             }
         });
 
@@ -2462,7 +2376,7 @@
         }
 
         function loadAppearanceSettings() {
-            const saved = localStorage.getItem('appearanceSettings');
+            const saved = preferences.getItem('appearanceSettings');
             if (saved) {
                 try {
                     const settings = JSON.parse(saved);
@@ -2486,7 +2400,7 @@
 
         function saveAppearanceSettings() {
             try {
-                localStorage.setItem('appearanceSettings', JSON.stringify(appearanceSettings));
+                preferences.setItem('appearanceSettings', JSON.stringify(appearanceSettings));
                 debugLog('外观设置已保存:', appearanceSettings);
             } catch (error) {
                 debugError('保存外观设置失败:', error);
@@ -2495,71 +2409,7 @@
 
         // 重新导入文章功能
         function reimportArticles() {
-            debugLog('开始重新导入文章');
-            
-            // 显示确认对话框
-            if (confirm('确定要重新导入文章吗？这将清除当前的所有文章数据并重新加载。')) {
-                try {
-                    // 清除当前数据
-                    articles = [];
-                    currentIndex = 0;
-                    
-                    // 清除localStorage中的数据
-                    localStorage.removeItem('articles');
-                    localStorage.removeItem('currentArticleIndex');
-                    
-                    // 隐藏内容区域，显示上传区域
-                    document.getElementById('content').classList.remove('show');
-                    document.getElementById('uploadSection').style.display = 'block';
-                    
-                    // 隐藏工具栏按钮
-                    document.querySelector('.search-btn').classList.remove('show');
-                    document.querySelector('.appearance-btn').classList.remove('show');
-                    document.querySelector('.reimport-btn').classList.remove('show');
-                    document.querySelector('.random-btn').classList.remove('show');
-                    
-                    // 重置文章计数器
-                    document.getElementById('articleCounter').textContent = '0 / 0';
-                    
-                    // 清空文章内容
-                    document.getElementById('articleTitle').textContent = '';
-                    document.getElementById('articleContent').innerHTML = '';
-                    document.getElementById('articleTag').textContent = '';
-                    
-                    // 隐藏复制URL按钮
-                    const copyUrlBtn = document.getElementById('copyUrlBtn');
-                    if (copyUrlBtn) {
-                        copyUrlBtn.style.display = 'none';
-                    }
-                    
-                    // 显示成功消息
-                    showTemporaryMessage('已清除所有文章数据，请重新上传文件', true);
-                    
-                    debugLog('文章数据已清除，等待重新上传');
-                } catch (error) {
-                    debugError('重新导入文章失败:', error);
-                    showTemporaryMessage('重新导入失败，请重试', false);
-                }
-            }
-        }
-
-
-        // 添加PWA离线支持
-        window.addEventListener('beforeunload', function() {
-            // 确保数据保存
-            if (articles && articles.length > 0) {
-                localStorage.setItem('articles', JSON.stringify(articles));
-                localStorage.setItem('currentArticleIndex', currentIndex.toString());
-            }
-        });
-
-        // 添加Service Worker更新检测
-        if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.addEventListener('message', function(event) {
-                if (event.data && event.data.type === 'SW_UPDATE') {
-                    debugLog('Service Worker更新可用');
-                }
-            });
+            document.getElementById('fileInput').click();
         }
 
     </script>

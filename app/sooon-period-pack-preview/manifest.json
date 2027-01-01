@@ -2,12 +2,12 @@
   "name": "参考源周期包预览",
   "short_name": "周期包预览",
   "description": "用于预览参考源周期包内容的PWA应用",
-  "start_url": "/app/preview-ref-pack/",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#2F92E7",
   "orientation": "portrait",
-  "scope": "/app/preview-ref-pack/",
+  "scope": "./",
   "icons": [
     {
       "src": "icon-32.png",
